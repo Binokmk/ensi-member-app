@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Gestion Membres - ENSI</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; }
+    form { margin-bottom: 20px; }
+    label { display:block; margin-top:8px }
+  </style>
+</head>
+<body>
+  <h1>Gestion des membres et cotisations</h1>
+
+  <section>
+    <h2>Ajouter un membre</h2>
+    <form id="memberForm">
+      <label>Prénom: <input name="first_name" required></label>
+      <label>Nom: <input name="last_name" required></label>
+      <label>Email: <input name="email" type="email"></label>
+      <button type="submit">Ajouter</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Ajouter une cotisation</h2>
+    <form id="cotisationForm">
+      <label>Membre: <select id="memberSelect" required></select></label>
+      <label>Montant: <input name="amount" type="number" step="0.01" required></label>
+      <label>Nature: <input name="nature" required></label>
+      <label>Date: <input name="date" type="date" required></label>
+      <button type="submit">Ajouter cotisation</button>
+      <button type="button" id="exportBtn">Exporter CSV</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Liste des membres</h2>
+    <ul id="membersList"></ul>
+    <h2>Liste des cotisations</h2>
+    <div>
+      <label>Voir cotisations du membre: <select id="filterMember"><option value="">Tous</option></select></label>
+      <button id="prevPage">Précédent</button>
+      <span id="pageInfo"></span>
+      <button id="nextPage">Suivant</button>
+    </div>
+    <ul id="cotisationsList"></ul>
+  </section>
+
+  <script>
+    let cotisationsPage = 1, cotisationsLimit = 10, cotisationsTotal = 0;
+    async function loadMembers() {
+      const res = await fetch('/api/members');
+      const members = await res.json();
+      const list = document.getElementById('membersList');
+      const select = document.getElementById('memberSelect');
+      const filter = document.getElementById('filterMember');
+      list.innerHTML = '';
+      select.innerHTML = '';
+      filter.innerHTML = '<option value="">Tous</option>';
+      members.forEach(m => {
+        const li = document.createElement('li');
+        li.textContent = `${m.first_name} ${m.last_name} (${m.email || '—'})`;
+        list.appendChild(li);
+
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = `${m.first_name} ${m.last_name}`;
+        select.appendChild(opt);
+
+        const fopt = opt.cloneNode(true);
+        filter.appendChild(fopt);
+      });
+      loadCotisations();
+    }
+
+    async function loadCotisations() {
+      const filter = document.getElementById('filterMember').value;
+      const res = await fetch(`/api/cotisations?member_id=${encodeURIComponent(filter)}&page=${cotisationsPage}&limit=${cotisationsLimit}`);
+      const body = await res.json();
+      cotisationsTotal = body.total;
+      const list = document.getElementById('cotisationsList');
+      list.innerHTML = '';
+      body.data.forEach(c => {
+        const li = document.createElement('li');
+        li.textContent = `#${c.id} membre:${c.member_id} montant:${c.amount} nature:${c.nature} date:${c.date}`;
+        list.appendChild(li);
+      });
+      document.getElementById('pageInfo').textContent = `Page ${cotisationsPage} — total ${cotisationsTotal}`;
+    }
+
+    document.getElementById('memberForm').addEventListener('submit', async (e)=>{
+      e.preventDefault();
+      const form = e.target;
+      const data = Object.fromEntries(new FormData(form));
+      // client-side validation
+      if (!data.first_name || !data.last_name) { alert('Prénom et nom requis'); return; }
+      if (data.email && !/^\S+@\S+\.\S+$/.test(data.email)) { alert('Email invalide'); return; }
+      await fetch('/api/members', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) });
+      form.reset();
+      await loadMembers();
+    });
+
+    document.getElementById('cotisationForm').addEventListener('submit', async (e)=>{
+      e.preventDefault();
+      const form = e.target;
+      const data = Object.fromEntries(new FormData(form));
+      const memberId = document.getElementById('memberSelect').value;
+      // client-side validation
+      if (!memberId) { alert('Sélectionnez un membre'); return; }
+      if (!data.amount || isNaN(parseFloat(data.amount))) { alert('Montant invalide'); return; }
+      if (!data.nature) { alert('Nature requise'); return; }
+      if (!data.date) { alert('Date requise'); return; }
+      const res = await fetch(`/api/members/${memberId}/cotisations`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) });
+      if (!res.ok) { const err = await res.json(); alert('Erreur: ' + (err.error||res.statusText)); return; }
+      form.reset();
+      alert('Cotisation ajoutée');
+      cotisationsPage = 1;
+      await loadCotisations();
+    });
+
+    document.getElementById('filterMember').addEventListener('change', ()=>{ cotisationsPage = 1; loadCotisations(); });
+    document.getElementById('prevPage').addEventListener('click', ()=>{ if (cotisationsPage>1) { cotisationsPage--; loadCotisations(); } });
+    document.getElementById('nextPage').addEventListener('click', ()=>{ if (cotisationsPage * cotisationsLimit < cotisationsTotal) { cotisationsPage++; loadCotisations(); } });
+    document.getElementById('exportBtn').addEventListener('click', ()=>{
+      const member = document.getElementById('filterMember').value;
+      const url = '/api/cotisations/export' + (member ? ('?member_id='+encodeURIComponent(member)) : '');
+      window.open(url, '_blank');
+    });
+
+    loadMembers().catch(err=>console.error(err));
+  </script>
+</body>
+</html>
